@@ -19,7 +19,6 @@ import cv2
 import mediapipe as mp
 import pyautogui
 import pyttsx3
-import speech_recognition as sr
 
 APP_NAME = "Multimodal Intelligent Gesture and Voice Response Assistant"
 pyautogui.FAILSAFE = True  # move cursor to top-left to abort PyAutoGUI actions
