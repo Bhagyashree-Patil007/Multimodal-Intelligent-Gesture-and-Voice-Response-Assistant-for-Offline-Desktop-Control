@@ -1,11 +1,19 @@
 """Interpretable confidence thresholds, de-duplication and confirmation handling."""
 import time
+
+from config import SETTINGS
+
+
 class FusionEngine:
     def __init__(self, db, notify, executor):
         self.db,self.notify,self.executor=db,notify,executor
         self.last_command=None; self.last_at=0; self.pending=None
     def submit(self, source, command, confidence):
-        threshold=0.70 if source=='gesture' else 0.62
+        threshold = (
+            SETTINGS.gesture_confidence
+            if source == "gesture"
+            else SETTINGS.voice_confidence
+        )
         if confidence<threshold:
             self.db.log(source,command,confidence,'rejected: low confidence'); self.notify(f'Low-confidence {source} command ignored ({confidence:.2f}).'); return
         now=time.time()

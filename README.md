@@ -6,24 +6,26 @@ A Windows-oriented final-year project prototype based on the supplied 14-page sy
 - Real-time hand tracking with OpenCV and MediaPipe (21 hand landmarks).
 - Index-finger cursor movement and thumb-index pinch click.
 - Voice command handling for apps/websites, search, time/date, screenshot, scroll and volume.
-- Offline Vosk speech-recognition path when a model is installed; English/Hindi/Marathi command phrases are mapped in `intent_parser.py`.
+- Offline Vosk speech-recognition path when an English model is installed; command phrase aliases are mapped in `intent_parser.py`.
 - Confidence thresholds and de-duplication in `fusion_engine.py`; low-confidence commands are ignored and disruptive commands are not executed.
 - Offline speech output using pyttsx3.
 - SQLite command history and calibration storage (`database.py`).
 - Dataset capture (`capture_dataset.py`) and optional SVM baseline evaluation (`evaluate_dataset.py`).
 
 ## Setup (Windows 10/11)
-1. Install 64-bit Python 3.10 or 3.11.
+1. Install 64-bit Python 3.11 (preferred) or 3.10.
 2. Extract this folder to a short path, e.g. `C:\MultimodalAssistant`.
 3. Run `install_windows.bat`.
-4. Download a Vosk model from https://alphacephei.com/vosk/models and extract it into `models/`. Example: `models/vosk-model-small-en-us-0.15/`.
-5. Copy `.env.example` to `.env` if the installer did not create it; set `VOSK_MODEL_PATH` to the extracted model folder.
+4. The installer installs the core runtime dependencies from `requirements.txt`. Copy `.env.example` to `.env` if the installer did not create it; `.env` is loaded at startup, and process environment variables take precedence.
+5. Download a Vosk model from https://alphacephei.com/vosk/models and extract it into `models/`. The default path is `models/vosk-model-small-en-us-0.15/`; change `VOSK_MODEL_PATH` in `.env` if using another location. Relative paths resolve from the project folder.
 6. Run `run_windows.bat`. Keep the terminal open.
 
-The assistant can still demonstrate gesture control if no Vosk model is present; voice input will not operate offline until the model is installed. Do not substitute Google online speech recognition if your requirement is fully offline.
+Gesture control can still run when the Vosk model is missing; the assistant warns that offline voice input is unavailable. The bundled model is US English. Phrase aliases in the intent parser do not provide Hindi or Marathi speech recognition. Do not substitute Google online speech recognition if your requirement is fully offline.
+
+The optional SVM dataset evaluator requires scikit-learn. Install it separately with `python -m pip install -r requirements-ml.txt`; it is not required by the assistant runtime.
 
 ## Voice commands
-Try: `open calculator`, `open notepad`, `open browser`, `open YouTube`, `search for machine learning`, `volume up`, `volume down`, `mute`, `take screenshot`, `what time is it`, `undo`, `repeat that`, `help`, `stop assistant`. Common Hindi/Marathi phrase aliases are included, but recognition depends on the selected language model.
+Try: `open calculator`, `open notepad`, `open browser`, `open YouTube`, `search for machine learning`, `volume up`, `volume down`, `mute`, `take screenshot`, `what time is it`, `undo`, `repeat that`, `help`, `stop assistant`. A few Hindi/Marathi aliases exist in the intent parser, but the bundled English model does not provide Hindi or Marathi speech recognition.
 
 ## Gesture controls
 - Move index fingertip to move cursor.

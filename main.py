@@ -1,6 +1,6 @@
 """Multimodal Intelligent Gesture and Voice Response Assistant
 Windows-friendly prototype: webcam gestures + microphone commands + spoken feedback.
-Run with Python 3.10-3.12 and dependencies in requirements.txt.
+Run with Python 3.10 or 3.11 and dependencies in requirements.txt.
 """
 from __future__ import annotations
 import datetime
@@ -19,6 +19,8 @@ import cv2
 import mediapipe as mp
 import pyautogui
 import pyttsx3
+
+from config import SETTINGS
 
 APP_NAME = "Multimodal Intelligent Gesture and Voice Response Assistant"
 pyautogui.FAILSAFE = True  # move cursor to top-left to abort PyAutoGUI actions
@@ -322,7 +324,7 @@ def voice_worker() -> None:
     from intent_parser import parse_intent
     from fusion_engine import FusionEngine
     from database import Database
-    model_path = Path(os.getenv("VOSK_MODEL_PATH", str(Path(__file__).resolve().parent / "models" / "vosk-model-small-en-us-0.15")))
+    model_path = SETTINGS.vosk_model_path
     if not model_path.exists():
         speak(f"Offline voice model not found at {model_path}. Install a Vosk model as described in README. Gesture control can still run.")
         return
@@ -371,7 +373,7 @@ def fingers_up(hand_landmarks) -> tuple[bool, bool, bool, bool, bool]:
 def gesture_worker() -> None:
     """Index finger moves cursor; thumb/index pinch clicks. Press Q in camera window to quit."""
     try:
-        camera_index = int(os.getenv("CAMERA_INDEX", "0"))
+        camera_index = SETTINGS.camera_index
         camera = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW if platform.system() == "Windows" else 0)
         if not camera.isOpened():
             camera.release()
@@ -441,7 +443,7 @@ def gesture_worker() -> None:
                     def distance(a, b):
                         return ((a.x - b.x) ** 2 + (a.y - b.y) ** 2) ** 0.5
 
-                    threshold = float(os.getenv("PINCH_THRESHOLD", "0.045"))
+                    threshold = SETTINGS.pinch_threshold
                     pinching = distance(thumb, index) < threshold
                     middle_pinch = distance(thumb, middle) < threshold
                     ring_pinch = distance(thumb, ring) < threshold
