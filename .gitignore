@@ -5,3 +5,17 @@ __pycache__/
 .env
 data/assistant.db
 models/vosk-model*/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local databases
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+
+# Local environment
+.env
+.venv/

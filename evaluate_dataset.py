@@ -1,17 +1,69 @@
-"""Optional baseline evaluation: install requirements-ml.txt first."""
-import csv
+"""Train and evaluate a lightweight SVM or Random Forest gesture classifier.
+
+Requires optional ML dependencies:
+    python -m pip install -r requirements-ml.txt
+
+Example:
+    python evaluate_dataset.py --model svm
+    python evaluate_dataset.py --model rf --save models/gesture_classifier.joblib
+"""
+from __future__ import annotations
+
+import argparse
 from pathlib import Path
-import numpy as np
-from sklearn.model_selection import train_test_split
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
-from sklearn.svm import SVC
-from sklearn.metrics import accuracy_score,classification_report
-p=Path(__file__).resolve().parent/'data'/'gesture_dataset.csv'
-if not p.exists(): raise SystemExit('Collect samples with capture_dataset.py first.')
-r=list(csv.DictReader(p.open(encoding='utf-8'))); labels=[x['label'] for x in r]
-if len(r)<10 or len(set(labels))<2: raise SystemExit('Need at least 10 samples across at least 2 labels.')
-X=np.array([[float(x[f'v{i}']) for i in range(63)] for x in r]); y=np.array(labels)
-X1,X2,y1,y2=train_test_split(X,y,test_size=.25,random_state=42,stratify=y)
-m=make_pipeline(StandardScaler(),SVC(probability=True,class_weight='balanced')); m.fit(X1,y1); pred=m.predict(X2)
-print('Holdout accuracy:',round(accuracy_score(y2,pred),3)); print(classification_report(y2,pred))
+
+from assistant.ml_pipeline import (
+    DEFAULT_DATASET_PATH,
+    DEFAULT_MODEL_PATH,
+    train_and_evaluate,
+)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Validate, train, and evaluate gesture classifier.")
+    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET_PATH, help="Dataset CSV path.")
+    parser.add_argument(
+        "--model",
+        choices=("svm", "rf"),
+        default="svm",
+        help="Lightweight classifier type: svm or rf (Random Forest).",
+    )
+    parser.add_argument("--test-size", type=float, default=0.25, help="Holdout split fraction.")
+    parser.add_argument(
+        "--save",
+        type=Path,
+        default=DEFAULT_MODEL_PATH,
+        help="Destination path for saved model (.joblib).",
+    )
+    parser.add_argument("--no-save", action="store_true", help="Evaluate without writing model file.")
+    args = parser.parse_args()
+
+    try:
+        metrics = train_and_evaluate(
+            args.dataset,
+            model_type=args.model,
+            test_size=args.test_size,
+            save_path=None if args.no_save else args.save,
+        )
+    except (FileNotFoundError, ValueError, RuntimeError) as exc:
+        raise SystemExit(f"ERROR: {exc}") from exc
+
+    print("\n=== Gesture Classifier Evaluation ===")
+    print(f"Model type:        {metrics['model_type']}")
+    print(f"Valid samples:     {metrics['total_samples']} (skipped: {metrics['skipped_rows']})")
+    print(f"Train / Test:      {metrics['train_samples']} / {metrics['test_samples']}")
+    print(f"Classes:           {metrics['class_counts']}")
+    print(f"Holdout accuracy:  {metrics['accuracy']:.4f}")
+    print(f"Weighted P/R/F1:   {metrics['weighted_precision']:.4f} / {metrics['weighted_recall']:.4f} / {metrics['weighted_f1']:.4f}")
+    print("\nConfusion Matrix (labels order:", metrics["labels"], "):")
+    for row in metrics["confusion_matrix"]:
+        print(" ", row)
+    print("\nClassification Report:")
+    print(metrics["classification_report"])
+    if "saved_model_path" in metrics:
+        print(f"Saved model to:    {metrics['saved_model_path']}")
+        print(f"Saved metadata to: {metrics['metadata_path']}")
+
+
+if __name__ == "__main__":
+    main()

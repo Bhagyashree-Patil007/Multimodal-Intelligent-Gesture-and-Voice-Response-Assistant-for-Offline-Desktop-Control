@@ -1,194 +1,428 @@
-import re, unicodedata
-PHRASES={
-'open_calculator':['open calculator','calculator kholo','कैलकुलेटर खोलो','कॅल्क्युलेटर उघडा'],
-'open_notepad':['open notepad','notepad kholo','नोटपैड खोलो','नोटपॅड उघडा'],
-'open_browser':['open browser','open google','browser kholo','ब्राउज़र खोलो','ब्राउजर उघडा'],
-'open_youtube':['open youtube','youtube kholo','यूट्यूब खोलो','यूट्यूब उघडा'],
-# EXTRA_VOICE_COMMANDS_V1
-'open_word':['open word','open microsoft word','start word'],
-'open_excel':['open excel','open microsoft excel','start excel'],
-'open_powerpoint':['open powerpoint','open power point','start powerpoint'],
-'open_paint':['open paint','start paint'],
-'open_file_explorer':['open file explorer','open explorer'],
-'open_task_manager':['open task manager','start task manager'],
-'open_settings':['open settings','open windows settings'],
-'open_chatgpt':['open chatgpt','open chat gpt'],
-'open_wikipedia':['open wikipedia'],
-'open_maps':['open google maps','open maps'],
-'scroll_up':['scroll up','page up'],
-'scroll_down':['scroll down','page down'],
+"""Command parsing, wake-word handling, and normalization for offline English voice commands.
 
-'volume_up':['volume up','increase volume','आवाज बढ़ाओ','आवाज वाढवा'],
-'volume_down':['volume down','decrease volume','आवाज कम करो','आवाज कमी करा'],
-'mute':['mute','आवाज बंद करो','आवाज बंद करा'],
-'take_screenshot':['take screenshot','screenshot','स्क्रीनशॉट लो','स्क्रीनशॉट घ्या'],
-'undo':['undo that','undo','पूर्ववत करा'], 'repeat':['do it again','repeat that','repeat','पुन्हा करा'],
-'what_time':['what time is it','tell me the time','time now','समय क्या है','वेळ किती झाली'],
-'stop_assistant':['stop assistant','stop listening','assistant stop','बंद करो','थांबा'],
-'help':['help','what can you do','commands'], 'confirm':['confirm','yes','हां','हाँ','हो'], 'cancel':['cancel','no','नहीं','नाही']}
-# OFFICE_FOLLOWUP_INTENTS_V1
-def _office_followup_intent(t):
-    for prefix in ("type ", "write ", "dictate "):
-        if t.startswith(prefix):
-            value = t[len(prefix):].strip()
-            return ("type:" + value, 0.91) if value else (None, 0.2)
-    match = re.fullmatch(r"(?:go to|open|switch to|select) (?:the )?(home|insert|page layout|layout|references|mailings|review|view|design|formulas|formula|data|draw|help)(?: tab)?", t)
-    if match:
-        return ("tab:" + match.group(1), 0.90)
-    exact = {
-        "save": "save", "save document": "save document", "save workbook": "save workbook",
-        "save file": "save file", "select all": "select all", "copy": "copy", "paste": "paste",
-        "cut": "cut", "undo": "undo", "undo that": "undo", "redo": "redo", "bold": "bold",
-        "bold this": "bold this", "make bold": "make bold", "italic": "italic",
-        "italic this": "italic this", "underline": "underline", "underline this": "underline this",
-        "increase font size": "increase font size", "make font bigger": "make font bigger",
-        "font size up": "font size up", "decrease font size": "decrease font size",
-        "make font smaller": "make font smaller", "font size down": "font size down",
-        "new line": "new line", "next line": "next line", "press enter": "press enter",
-        "enter": "enter", "press tab": "press tab", "tab key": "tab key",
-        "press escape": "press escape", "escape": "escape", "press backspace": "press backspace",
-        "backspace": "backspace", "press delete": "press delete", "delete": "delete",
-        "press space": "press space", "space": "space",
-    }
-    if t in exact:
-        return exact[t], 0.92
-    if t.startswith("open "):
-        target = t[5:].strip()
-        known_sites = {"youtube", "google", "gmail", "github", "wikipedia", "chatgpt", "maps"}
-        if target in known_sites:
-            return target, 0.90
-        if target and "." in target:
-            return "open website:" + target, 0.88
-    if t.startswith(("search in document ", "find in document ", "find ")):
-        query = re.sub(r"^(search in document|find in document|find)\s+", "", t).strip()
-        if query:
-            return "find:" + query, 0.85
-    return None
+Note: Phrase dictionaries retain legacy Hindi/Marathi alias entries for future
+multilingual expansion, but the bundled Vosk model (vosk-model-small-en-us-0.15)
+recognizes English speech only.
+"""
+from __future__ import annotations
 
+import difflib
+import re
+import unicodedata
 
-def _parse_intent_original(text):
-    if not text: return None,0.0
-    t=' '.join(unicodedata.normalize('NFKC',text).lower().strip().split())
-    followup = _office_followup_intent(t)
-    if followup is not None:
-        return followup
-
-    # WORD_VOICE_COMMANDS_V1
-    dynamic_patterns = [
-        (r'^(?:change|set) (?:the )?font size(?: to)? (\d{1,3})$', 'set_font_size:'),
-        (r'^(?:change|set) (?:the )?font(?: to)? (.+)$', 'set_font:'),
-        (r'^(?:type this|type|write|enter text) (.+)$', 'type_text:'),
-        (r'^(?:go to|open|switch to) (home|insert|layout|review|view|references|mailings)(?: tab)?$', 'ribbon_tab:'),
-        (r'^(?:make it|make text) bold$', 'format:bold'),
-        (r'^(?:make it|make text) italic$', 'format:italic'),
-        (r'^(?:underline|underline text)$', 'format:underline'),
-        (r'^(?:select all|select the whole document)$', 'shortcut:select_all'),
-        (r'^(?:save document|save file|save)$', 'shortcut:save'),
-        (r'^(?:new line|next line|press enter)$', 'shortcut:enter'),
-        (r'^(?:undo that|undo)$', 'shortcut:undo'),
-        (r'^(?:center align|align center)$', 'shortcut:align_center'),
-        (r'^(?:left align|align left)$', 'shortcut:align_left'),
-        (r'^(?:right align|align right)$', 'shortcut:align_right'),
-        (r'^(?:justify text|justify alignment)$', 'shortcut:justify'),
-        (r'^(?:go to the beginning|start of document)$', 'shortcut:beginning'),
-        (r'^(?:go to the end|end of document)$', 'shortcut:end'),
-        (r'^(?:increase font size|make font bigger)$', 'shortcut:font_up'),
-        (r'^(?:decrease font size|make font smaller)$', 'shortcut:font_down'),
-    ]
-    for pattern, prefix in dynamic_patterns:
-        match = re.match(pattern, t)
-        if match:
-            value = match.group(1).strip() if match.lastindex else ''
-            return prefix + value, 0.90
-
-    for cmd, phrases in PHRASES.items():
-        if t in phrases: return cmd,0.94
-        if any(p in t for p in phrases): return cmd,0.78
-    m=re.search(r'(?:search for|search|google|खोजो|शोधा)\s+(.+)',t)
-    if m: return 'search:'+m.group(1).strip(),0.82
-    if 'close window' in t: return 'close_window',0.75
-    if 'shutdown computer' in t: return 'shutdown',0.75
-    return None,0.2
-
-
-# FUZZY_MULTILINGUAL_WRAPPER_V1
-import difflib as _difflib
-import re as _fuzzy_re
-import unicodedata as _fuzzy_unicode
-
-PHRASES.update({
-    "open_youtube": [
-        "open youtube", "open you tube", "open u tube",
-        "open youtub", "youtube kholo", "you tube kholo",
-        "यूट्यूब खोलो", "यूट्यूब उघडा", "युट्युब उघडा",
-        "यूट्यूब चालू करा", "यूट्यूब सुरू करा", "यूट्यूब शुरू करो"
-    ],
-    "open_browser": [
-        "open browser", "open the browser", "browser kholo",
-        "ब्राउज़र खोलो", "ब्राउजर उघडा", "इंटरनेट खोलो",
-        "इंटरनेट उघडा"
+PHRASES: dict[str, list[str]] = {
+    "open_chrome": [
+        "open chrome",
+        "start chrome",
+        "launch chrome",
+        "open google chrome",
+        "chrome",
     ],
     "open_calculator": [
-        "open calculator", "open the calculator", "calculator kholo",
-        "कैलकुलेटर खोलो", "कॅल्क्युलेटर उघडा"
+        "open calculator",
+        "open the calculator",
+        "calculator kholo",
+        "कैलकुलेटर खोलो",
+        "कॅल्क्युलेटर उघडा",
     ],
     "open_notepad": [
-        "open notepad", "open the notepad", "notepad kholo",
-        "नोटपैड खोलो", "नोटपॅड उघडा"
+        "open notepad",
+        "open the notepad",
+        "notepad kholo",
+        "नोटपैड खोलो",
+        "नोटपॅड उघडा",
     ],
+    "open_browser": [
+        "open browser",
+        "open the browser",
+        "open google",
+        "browser kholo",
+        "ब्राउज़र खोलो",
+        "ब्राउजर उघडा",
+        "इंटरनेट खोलो",
+        "इंटरनेट उघडा",
+    ],
+    "open_youtube": [
+        "open youtube",
+        "open you tube",
+        "open u tube",
+        "open youtub",
+        "youtube kholo",
+        "you tube kholo",
+        "यूट्यूब खोलो",
+        "यूट्यूब उघडा",
+        "युट्युब उघडा",
+        "यूट्यूब चालू करा",
+        "यूट्यूब सुरू करा",
+        "यूट्यूब शुरू करो",
+    ],
+    "open_gmail": ["open gmail", "open mail", "open email"],
+    "open_github": ["open github", "open git hub"],
     "open_word": [
-        "open word", "open microsoft word", "start word",
-        "word kholo", "वर्ड खोलो", "वर्ड उघडा"
+        "open word",
+        "open microsoft word",
+        "start word",
+        "word kholo",
+        "वर्ड खोलो",
+        "वर्ड उघडा",
     ],
     "open_excel": [
-        "open excel", "open microsoft excel", "start excel",
-        "excel kholo", "एक्सेल खोलो", "एक्सेल उघडा"
+        "open excel",
+        "open microsoft excel",
+        "start excel",
+        "excel kholo",
+        "एक्सेल खोलो",
+        "एक्सेल उघडा",
+    ],
+    "open_powerpoint": [
+        "open powerpoint",
+        "open power point",
+        "start powerpoint",
     ],
     "open_paint": [
-        "open paint", "start paint", "paint kholo",
-        "पेंट खोलो", "पेंट उघडा"
+        "open paint",
+        "start paint",
+        "paint kholo",
+        "पेंट खोलो",
+        "पेंट उघडा",
     ],
+    "open_file_explorer": ["open file explorer", "open explorer"],
+    "open_task_manager": ["open task manager", "start task manager"],
+    "open_settings": ["open settings", "open windows settings"],
+    "open_chatgpt": ["open chatgpt", "open chat gpt"],
+    "open_wikipedia": ["open wikipedia"],
+    "open_maps": ["open google maps", "open maps"],
     "scroll_up": [
-        "scroll up", "page up", "upar scroll karo",
-        "ऊपर स्क्रॉल करो", "वर स्क्रोल करा"
+        "scroll up",
+        "page up",
+        "upar scroll karo",
+        "ऊपर स्क्रॉल करो",
+        "वर स्क्रोल करा",
     ],
     "scroll_down": [
-        "scroll down", "page down", "neeche scroll karo",
-        "नीचे स्क्रॉल करो", "खाली स्क्रोल करा"
+        "scroll down",
+        "page down",
+        "neeche scroll karo",
+        "नीचे स्क्रॉल करो",
+        "खाली स्क्रोल करा",
     ],
+    "scroll_pending": ["scroll"],
+    "go_back": ["go back", "navigate back", "previous page"],
+    "go_forward": ["go forward", "navigate forward", "next page"],
+    "refresh_page": ["refresh page", "reload page", "refresh", "reload"],
     "volume_up": [
-        "volume up", "increase volume",
-        "आवाज बढ़ाओ", "आवाज वाढवा"
+        "volume up",
+        "increase volume",
+        "louder",
+        "turn volume up",
+        "आवाज बढ़ाओ",
+        "आवाज वाढवा",
     ],
     "volume_down": [
-        "volume down", "decrease volume",
-        "आवाज कम करो", "आवाज कमी करा"
+        "volume down",
+        "decrease volume",
+        "quieter",
+        "turn volume down",
+        "आवाज कम करो",
+        "आवाज कमी करा",
     ],
     "mute": [
-        "mute", "आवाज बंद करो", "आवाज बंद करा", "म्यूट करा"
+        "mute",
+        "mute volume",
+        "unmute",
+        "आवाज बंद करो",
+        "आवाज बंद करा",
+        "म्यूट करा",
     ],
+    "play_music": ["play music", "start music", "play song"],
+    "pause_music": ["pause music", "stop music", "pause song"],
+    "resume_music": ["resume music", "continue music", "unpause music"],
+    "pause_media": ["play pause", "pause media", "resume media"],
+    "next_track": ["next track", "next song", "skip song"],
+    "prev_track": ["previous track", "previous song", "last song"],
+    "switch_window": ["switch window", "next window", "alt tab", "change window"],
+    "minimize_window": ["minimize window", "minimize this window", "minimize"],
+    "maximize_window": ["maximize window", "maximize this window", "maximize"],
+    "lock_computer": ["lock computer", "lock screen", "lock pc"],
+    "next_slide": ["next slide", "advance slide"],
+    "prev_slide": ["previous slide", "prev slide", "last slide"],
+    "start_presentation": ["start presentation", "start slideshow", "present"],
+    "end_presentation": ["end presentation", "exit presentation", "stop slideshow"],
     "take_screenshot": [
-        "take screenshot", "screenshot",
-        "स्क्रीनशॉट लो", "स्क्रीनशॉट घ्या"
+        "take screenshot",
+        "take a screenshot",
+        "screenshot",
+        "capture screen",
+        "स्क्रीनशॉट लो",
+        "स्क्रीनशॉट घ्या",
     ],
+    "undo": ["undo that", "undo", "पूर्ववत करा"],
+    "redo": ["redo that", "redo"],
+    "copy": ["copy that", "copy"],
+    "paste": ["paste that", "paste"],
+    "cut": ["cut that", "cut"],
+    "repeat": ["do it again", "repeat that", "repeat", "repeat last action", "पुन्हा करा"],
+    "what_time": [
+        "what time is it",
+        "tell me the time",
+        "current time",
+        "time now",
+        "time",
+        "समय क्या है",
+        "वेळ किती झाली",
+    ],
+    "what_date": [
+        "what date is it",
+        "what is the date",
+        "today's date",
+        "todays date",
+        "date",
+        "today",
+    ],
+    "stop_listening": ["stop listening", "pause listening", "mute microphone"],
+    "start_listening": ["start listening", "resume listening"],
+    "pause_assistant": ["pause assistant"],
+    "resume_assistant": ["resume assistant"],
+    "gesture_mode": ["gesture mode", "gesture only", "switch to gesture mode"],
+    "voice_mode": ["voice mode", "voice only", "switch to voice mode"],
+    "multimodal_mode": ["multimodal mode", "both modes", "combined mode"],
     "stop_assistant": [
-        "stop assistant", "stop listening", "assistant stop",
-        "बंद करो", "थांबा", "असिस्टंट बंद करा"
+        "stop assistant",
+        "exit assistant",
+        "quit assistant",
+        "close assistant",
+        "assistant stop",
+        "बंद करो",
+        "थांबा",
+        "असिस्टंट बंद करा",
     ],
     "help": [
-        "help", "what can you do", "commands",
-        "मदत", "मदत करा", "मदत चाहिए"
-    ]
-})
+        "help",
+        "what can you do",
+        "commands",
+        "show commands",
+        "मदत",
+        "मदत करा",
+        "मदत चाहिए",
+    ],
+    "confirm": ["confirm", "yes", "ok", "okay", "हां", "हाँ", "हो"],
+    "cancel": ["cancel", "no", "never mind", "नहीं", "नाही"],
+    "greeting": ["hello", "hey assistant", "hi assistant"],
+    "thanks": ["thank you", "thanks"],
+    "left_click": ["left click", "click"],
+    "right_click": ["right click"],
+    "double_click": ["double click"],
+}
 
-def _normalize_voice_text(value):
-    value = _fuzzy_unicode.normalize(
-        "NFKC", str(value or "")
-    ).lower().strip()
+# Filler/noise utterances that Vosk frequently emits from silence or clicks.
+_NOISE_WORDS = {"huh", "uh", "um", "hmm", "er", "ah", "oh", "the", "a", "an"}
 
-    value = value.replace("-", " ")
+_COMMAND_CANONICAL_MAP: dict[str, str] = {
+    "screenshot": "take_screenshot",
+    "open google": "open_browser",
+    "google": "open_browser",
+    "chrome": "open_chrome",
+    "youtube": "open_youtube",
+    "gmail": "open_gmail",
+    "github": "open_github",
+    "chatgpt": "open_chatgpt",
+    "wikipedia": "open_wikipedia",
+    "maps": "open_maps",
+    "save document": "shortcut:save",
+    "save workbook": "shortcut:save",
+    "save file": "shortcut:save",
+    "save": "shortcut:save",
+    "select all": "shortcut:select_all",
+    "select everything": "shortcut:select_all",
+    "undo that": "undo",
+    "redo that": "redo",
+    "copy that": "copy",
+    "paste that": "paste",
+    "cut that": "cut",
+    "bold": "format:bold",
+    "bold this": "format:bold",
+    "make bold": "format:bold",
+    "italic": "format:italic",
+    "italic this": "format:italic",
+    "make italic": "format:italic",
+    "underline": "format:underline",
+    "underline this": "format:underline",
+    "increase font size": "shortcut:font_up",
+    "make font bigger": "shortcut:font_up",
+    "font size up": "shortcut:font_up",
+    "decrease font size": "shortcut:font_down",
+    "make font smaller": "shortcut:font_down",
+    "font size down": "shortcut:font_down",
+    "new line": "shortcut:enter",
+    "next line": "shortcut:enter",
+    "press enter": "shortcut:enter",
+    "enter": "shortcut:enter",
+    "press tab": "press_tab",
+    "tab key": "press_tab",
+    "press escape": "press_escape",
+    "escape": "press_escape",
+    "press backspace": "press_backspace",
+    "backspace": "press_backspace",
+    "press delete": "press_delete",
+    "delete": "press_delete",
+    "press space": "press_space",
+    "space": "press_space",
+    "scroll up": "scroll_up",
+    "scroll down": "scroll_down",
+    "scroll": "scroll_pending",
+    "volume up": "volume_up",
+    "volume down": "volume_down",
+    "exit assistant": "stop_assistant",
+    "quit assistant": "stop_assistant",
+    "close assistant": "stop_assistant",
+    "stop assistant": "stop_assistant",
+    "close current window": "close_window",
+    "time": "what_time",
+    "date": "what_date",
+    "today": "what_date",
+    "hello": "greeting",
+    "hey assistant": "greeting",
+    "thank you": "thanks",
+    "thanks": "thanks",
+    "click": "left_click",
+    "swipe_left": "go_back",
+    "swipe_right": "go_forward",
+    "swipe_up": "scroll_up",
+    "swipe_down": "scroll_down",
+}
 
-    replacements = [
+_OFFICE_EXACT_COMMANDS: dict[str, str] = {
+    "save": "shortcut:save",
+    "save document": "shortcut:save",
+    "save workbook": "shortcut:save",
+    "save file": "shortcut:save",
+    "select all": "shortcut:select_all",
+    "select everything": "shortcut:select_all",
+    "copy": "copy",
+    "copy that": "copy",
+    "paste": "paste",
+    "paste that": "paste",
+    "cut": "cut",
+    "cut that": "cut",
+    "undo": "undo",
+    "undo that": "undo",
+    "redo": "redo",
+    "redo that": "redo",
+    "bold": "format:bold",
+    "bold this": "format:bold",
+    "make bold": "format:bold",
+    "make it bold": "format:bold",
+    "make text bold": "format:bold",
+    "italic": "format:italic",
+    "italic this": "format:italic",
+    "make italic": "format:italic",
+    "make it italic": "format:italic",
+    "make text italic": "format:italic",
+    "underline": "format:underline",
+    "underline this": "format:underline",
+    "underline text": "format:underline",
+    "increase font size": "shortcut:font_up",
+    "make font bigger": "shortcut:font_up",
+    "font size up": "shortcut:font_up",
+    "decrease font size": "shortcut:font_down",
+    "make font smaller": "shortcut:font_down",
+    "font size down": "shortcut:font_down",
+    "center align": "shortcut:align_center",
+    "align center": "shortcut:align_center",
+    "left align": "shortcut:align_left",
+    "align left": "shortcut:align_left",
+    "right align": "shortcut:align_right",
+    "align right": "shortcut:align_right",
+    "justify text": "shortcut:justify",
+    "justify alignment": "shortcut:justify",
+    "go to beginning": "shortcut:beginning",
+    "start of document": "shortcut:beginning",
+    "go to end": "shortcut:end",
+    "end of document": "shortcut:end",
+    "new line": "shortcut:enter",
+    "next line": "shortcut:enter",
+    "press enter": "shortcut:enter",
+    "enter": "shortcut:enter",
+    "press tab": "press_tab",
+    "tab key": "press_tab",
+    "press escape": "press_escape",
+    "escape": "press_escape",
+    "press backspace": "press_backspace",
+    "backspace": "press_backspace",
+    "press delete": "press_delete",
+    "delete": "press_delete",
+    "press space": "press_space",
+    "space": "press_space",
+}
+
+_SINGLE_WORD_ALIASES: dict[str, set[str]] = {
+    "open_browser": {"google", "browser"},
+    "open_chrome": {"chrome"},
+    "open_youtube": {"youtube"},
+    "open_gmail": {"gmail"},
+    "open_github": {"github"},
+    "open_chatgpt": {"chatgpt"},
+    "open_wikipedia": {"wikipedia"},
+    "open_maps": {"maps"},
+    "open_word": {"word"},
+    "open_excel": {"excel"},
+    "open_powerpoint": {"powerpoint"},
+    "open_notepad": {"notepad"},
+    "open_calculator": {"calculator"},
+    "open_paint": {"paint"},
+    "open_file_explorer": {"explorer"},
+    "take_screenshot": {"screenshot"},
+    "scroll_up": {"up"},
+    "scroll_down": {"down"},
+}
+
+_SAFE_COMMANDS_REQUIRING_EXACT_OR_WORD = (
+    ("stop_assistant", ("stop assistant", "exit assistant", "quit assistant", "close assistant", "assistant stop")),
+    ("stop_listening", ("stop listening", "pause listening", "mute microphone")),
+    ("shutdown", ("shutdown computer", "shut down computer", "turn off computer", "shutdown")),
+    ("lock_computer", ("lock computer", "lock screen", "lock pc")),
+    ("close_window", ("close current window", "close window", "close this window")),
+)
+
+
+def strip_wake_word(text: str | None, wake_word: str) -> tuple[bool, str]:
+    """Check and strip a leading wake word from text.
+
+    Returns (matched, remainder).
+    """
+    cleaned = " ".join(unicodedata.normalize("NFKC", str(text or "")).lower().strip().split())
+    wake = " ".join(str(wake_word or "").lower().strip().split())
+    if not cleaned or not wake:
+        return False, cleaned
+    pattern = rf"^(?:hey\s+|ok\s+|okay\s+|hi\s+)?{re.escape(wake)}[\s,:;-]*(.*)$"
+    match = re.match(pattern, cleaned)
+    if not match:
+        return False, cleaned
+    return True, match.group(1).strip()
+
+
+def normalize_command(command: str | None) -> str:
+    """Normalize a command string into its canonical identifier."""
+    if not command:
+        return ""
+    cleaned = " ".join(unicodedata.normalize("NFKC", str(command)).lower().strip().split())
+    if ":" in cleaned:
+        prefix, value = cleaned.split(":", 1)
+        prefix = prefix.strip()
+        value = value.strip()
+        if prefix == "type_text":
+            return f"type:{value}"
+        if prefix == "ribbon_tab":
+            return f"tab:{value}"
+        return f"{prefix}:{value}"
+    return _COMMAND_CANONICAL_MAP.get(cleaned, cleaned)
+
+
+def _normalize_voice_text(value: str | None) -> str:
+    text = unicodedata.normalize("NFKC", str(value or "")).lower().strip()
+    text = text.replace("-", " ")
+
+    replacements = (
         (r"\byou\s+tube\b", "youtube"),
         (r"\bu\s+tube\b", "youtube"),
         (r"\byoo\s+tube\b", "youtube"),
@@ -197,162 +431,166 @@ def _normalize_voice_text(value):
         (r"\byou\s+to\s+be\b", "youtube"),
         (r"\bchat\s*gpt\b", "chatgpt"),
         (r"\bpower\s+point\b", "powerpoint"),
+        (r"\bgit\s+hub\b", "github"),
+        (r"\bg\s+mail\b", "gmail"),
         (r"\bplease\b", " "),
         (r"\bthe\b", " "),
-        (r"\bhey assistant\b", " ")
-    ]
-
+        (r"\bhey assistant\b", " "),
+    )
     for pattern, replacement in replacements:
-        value = _fuzzy_re.sub(pattern, replacement, value)
+        text = re.sub(pattern, replacement, text)
 
-    return " ".join(value.split())
-
-
-
-# KEYWORD_MATCHING_V1
-# Allow important command keywords to trigger commands even when
-# the speech recognizer does not capture the complete phrase.
-
-def _keyword_command_match(text):
-    t = " ".join(str(text or "").lower().strip().split())
-
-    keyword_commands = [
-        (("youtube",), "open_youtube", 0.84),
-        (("google",), "open_browser", 0.84),
-
-        (("scroll down", "down"), "scroll_down", 0.82),
-        (("scroll up", "up"), "scroll_up", 0.82),
-
-        (("back",), "go_back", 0.82),
-        (("forward",), "go_forward", 0.82),
-
-        (("refresh", "reload"), "refresh_page", 0.82),
-
-        (("volume up", "increase volume"), "volume_up", 0.82),
-        (("volume down", "decrease volume"), "volume_down", 0.82),
-
-        (("mute",), "mute", 0.82),
-        (("screenshot",), "screenshot", 0.82),
-    ]
-
-    for keywords, command, confidence in keyword_commands:
-        for keyword in keywords:
-            if keyword in t:
-                return command, confidence
-
-    return None, 0.0
+    return " ".join(text.split())
 
 
-def parse_intent(text):
-    normalized = _normalize_voice_text(text)
+def _has_phrase(text: str, phrase: str) -> bool:
+    """Return True if phrase appears as whole word(s) inside text."""
+    if not phrase:
+        return False
+    if not phrase.isascii():
+        return phrase in text
+    return re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", text) is not None
 
-    if not normalized:
-        return None, 0.0
 
-    # Try the original parser first, retaining dynamic commands.
-    command, confidence = _parse_intent_original(normalized)
+def _parse_dynamic_command(raw_clean: str, normalized: str) -> tuple[str | None, float] | None:
+    """Parse commands carrying arguments (dictation, search, fonts, tabs, sites)."""
+    # 1. Dictation FIRST so "type scroll down" types literal words instead of scrolling.
+    for prefix in ("type this ", "enter text ", "type:", "type ", "write:", "write ", "dictate:", "dictate "):
+        if raw_clean.startswith(prefix):
+            value = raw_clean[len(prefix):].strip()
+            return (f"type:{value}", 0.91) if value else (None, 0.0)
 
-    if command is not None and confidence >= 0.70:
-        return command, confidence
+    # 2. Font size and font family.
+    match = re.fullmatch(r"(?:change|set) font size(?: to)? (\d{1,3})", normalized)
+    if match:
+        return f"set_font_size:{match.group(1)}", 0.92
 
-    # Compare against all known command phrases.
-    candidates = []
+    match = re.fullmatch(r"(?:change|set) font(?: to)? ([a-z0-9 ]{2,40})", normalized)
+    if match:
+        return f"set_font:{match.group(1).strip()}", 0.90
 
-    for intent, phrases in PHRASES.items():
-        for phrase in phrases:
-            phrase_norm = _normalize_voice_text(phrase)
+    # 3. Office ribbon tabs.
+    match = re.fullmatch(
+        r"(?:go to|open|switch to|select) (home|insert|page layout|layout|references|mailings|review|view|design|formulas|formula|data|draw|help)(?: tab)?",
+        normalized,
+    )
+    if match:
+        return f"tab:{match.group(1)}", 0.90
 
-            if not phrase_norm:
-                continue
+    # 4. In-app find.
+    match = re.fullmatch(r"(?:search in document|find in document|find) (.+)", raw_clean)
+    if match and match.group(1).strip():
+        return f"find:{match.group(1).strip()}", 0.86
 
-            score = _difflib.SequenceMatcher(
-                None, normalized, phrase_norm
-            ).ratio()
+    # 5. Web search BEFORE single-word aliases so "search for youtube tutorials" searches.
+    for pattern in (r"^(?:search for|search|google|खोजो|शोधा)\s+(.+)$",):
+        match = re.match(pattern, normalized)
+        if match:
+            query = match.group(1).strip()
+            if query and query not in {"google", "youtube", "browser"}:
+                return f"search:{query}", 0.88
 
-            if phrase_norm in normalized:
-                score = max(score, 0.88)
+    # 6. Explicit website domain ("open example.com").
+    if normalized.startswith("open "):
+        target = normalized[5:].strip()
+        known_sites = {
+            "youtube": "open_youtube",
+            "google": "open_browser",
+            "chrome": "open_chrome",
+            "gmail": "open_gmail",
+            "github": "open_github",
+            "wikipedia": "open_wikipedia",
+            "chatgpt": "open_chatgpt",
+            "maps": "open_maps",
+        }
+        if target in known_sites:
+            return known_sites[target], 0.92
+        if target and "." in target and " " not in target:
+            return f"open website:{target}", 0.88
 
-            candidates.append((score, intent, phrase_norm))
+    return None
 
-    candidates.sort(reverse=True)
 
-    if candidates:
-        best_score, best_intent, best_phrase = candidates[0]
-        second_score = candidates[1][0] if len(candidates) > 1 else 0.0
+def parse_intent(text: str | None) -> tuple[str | None, float]:
+    """Parse an utterance into (canonical_command, confidence).
 
-        # Avoid acting on very uncertain or ambiguous speech.
-        if best_score >= 0.76 and (
-            best_score - second_score >= 0.025
-            or best_score >= 0.92
-        ):
-            return best_intent, min(0.90, best_score)
-
-    return command, confidence
-import difflib as _difflib
-import re as _re
-import unicodedata as _ud
-
-# Recursion fix: preserve the original parser; do not overwrite it with its wrapper.
-
-def parse_intent(text):
+    Returns (None, 0.0) for empty, noise-only, or unrecognized input.
+    """
     if not text:
         return None, 0.0
 
-    # First check important keywords so partial voice commands work.
-    keyword_command, keyword_confidence = _keyword_command_match(text)
+    raw_clean = " ".join(unicodedata.normalize("NFKC", str(text)).lower().strip().split())
+    if not raw_clean:
+        return None, 0.0
 
-    if keyword_command is not None:
-        return keyword_command, keyword_confidence
+    if len(raw_clean) < 2 or raw_clean in _NOISE_WORDS:
+        return None, 0.0
 
-    t = " ".join(_ud.normalize("NFKC", text).lower().strip().split())
-    words = set(_re.findall(r"[a-z0-9]+", t))
+    normalized = _normalize_voice_text(raw_clean)
+    if not normalized or len(normalized) < 2 or normalized in _NOISE_WORDS:
+        return None, 0.0
 
-    # Commands that should still work when the wake/action words are missed.
-    aliases = {
-        "open_browser": {"google", "browser", "chrome"},
-        "open_youtube": {"youtube"},
-        "open_chatgpt": {"chatgpt"},
-        "open_wikipedia": {"wikipedia"},
-        "open_maps": {"maps"},
-        "open_word": {"word"},
-        "open_excel": {"excel"},
-        "open_powerpoint": {"powerpoint"},
-        "open_notepad": {"notepad"},
-        "open_calculator": {"calculator"},
-        "open_paint": {"paint"},
-        "open_file_explorer": {"explorer"},
-        "scroll_up": {"up"},
-        "scroll_down": {"down"},
-    }
+    # 1. Dictation, search, tabs, font changes, websites.
+    dynamic = _parse_dynamic_command(raw_clean, normalized)
+    if dynamic is not None:
+        return dynamic
 
-    # Prefer the longest explicit search phrase so the query is preserved.
-    search_patterns = [
-        r"\bsearch\s+for\s+(.+)",
-        r"\bsearch\s+(.+)",
-        r"\bgoogle\s+(.+)",
-    ]
-    for pattern in search_patterns:
-        m = _re.search(pattern, t)
-        if m:
-            query = m.group(1).strip()
-            if query and query not in {"google", "youtube", "browser"}:
-                return "search:" + query, 0.88
+    # 2. Safety-critical & control phrases (before any alias/fuzzy checks).
+    for command, phrases in _SAFE_COMMANDS_REQUIRING_EXACT_OR_WORD:
+        if any(_has_phrase(normalized, phrase) for phrase in phrases):
+            return command, 0.94
 
-    # Exact command aliases or meaningful fragments.
-    for command, names in aliases.items():
-        if t in names or any(name in words for name in names):
+    # 3. Exact office/keyboard commands.
+    if normalized in _OFFICE_EXACT_COMMANDS:
+        return _OFFICE_EXACT_COMMANDS[normalized], 0.92
+    if raw_clean in _OFFICE_EXACT_COMMANDS:
+        return _OFFICE_EXACT_COMMANDS[raw_clean], 0.92
+
+    # 4. Exact match in PHRASES.
+    for command, phrases in PHRASES.items():
+        for phrase in phrases:
+            phrase_norm = _normalize_voice_text(phrase)
+            if phrase_norm and (normalized == phrase_norm or raw_clean == phrase.lower().strip()):
+                return normalize_command(command), 0.94
+
+    # 5. Whole-word phrase containment (longest phrase first for specificity).
+    best_phrase_match: tuple[int, str, float] | None = None
+    for command, phrases in PHRASES.items():
+        for phrase in phrases:
+            phrase_norm = _normalize_voice_text(phrase)
+            if not phrase_norm or len(phrase_norm) < 3:
+                continue
+            if _has_phrase(normalized, phrase_norm):
+                score = 0.84 if len(phrase_norm.split()) >= 2 else 0.80
+                candidate = (len(phrase_norm), normalize_command(command), score)
+                if best_phrase_match is None or candidate[0] > best_phrase_match[0]:
+                    best_phrase_match = candidate
+    if best_phrase_match is not None:
+        return best_phrase_match[1], best_phrase_match[2]
+
+    # 6. Single-word alias matching using whole tokens only.
+    tokens = set(re.findall(r"[a-z0-9]+", normalized))
+    for command, names in _SINGLE_WORD_ALIASES.items():
+        if normalized in names:
             return command, 0.84
+        if command not in {"scroll_up", "scroll_down"} and (tokens & names):
+            return command, 0.80
 
-    # Keep all existing project commands working.
-    command, confidence = _parse_intent_original(t)
-    if command:
-        return command, confidence
-
-    # Recover near-matches such as "open googel" or "you tube".
-    compact = t.replace(" ", "")
-    for command, names in aliases.items():
-        for name in names:
-            if _difflib.SequenceMatcher(None, compact, name.replace(" ", "")).ratio() >= 0.78:
-                return command, 0.70
+    # 7. Conservative fuzzy match against PHRASES (requires clear margin).
+    if len(normalized) >= 4:
+        candidates: list[tuple[float, str]] = []
+        for command, phrases in PHRASES.items():
+            for phrase in phrases:
+                phrase_norm = _normalize_voice_text(phrase)
+                if not phrase_norm or len(phrase_norm) < 4:
+                    continue
+                score = difflib.SequenceMatcher(None, normalized, phrase_norm).ratio()
+                candidates.append((score, normalize_command(command)))
+        candidates.sort(reverse=True)
+        if candidates:
+            best_score, best_cmd = candidates[0]
+            second_score = next((s for s, c in candidates[1:] if c != best_cmd), 0.0)
+            if best_score >= 0.80 and (best_score - second_score >= 0.05 or best_score >= 0.92):
+                return best_cmd, round(min(0.88, best_score), 3)
 
     return None, 0.0
